@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Add a signed BC6H (SF16) encode and decode path via `CompressionVariant::BC6HSigned` (CPU only)
+
+### Fix
+
+- Support non-multiple-of-4 dimensions in the CPU encoders by replicating the edge pixels
+- Correct the BC6H RGBA16F/RGBA32F decompress helpers, which scattered pixels and panicked on images wider than one block
+
 ## [0.9.1] - 2026-06-09
 
 ### Fix
