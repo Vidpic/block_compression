@@ -94,8 +94,14 @@ pub enum CompressionVariant {
     BC5,
     #[cfg(feature = "bc6h")]
     #[cfg_attr(docsrs, doc(cfg(feature = "bc6h")))]
-    /// BC6H compression (RGB)
+    /// BC6H compression (RGB, unsigned half floats / UF16)
     BC6H(BC6HSettings),
+    #[cfg(feature = "bc6h")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "bc6h")))]
+    /// BC6H compression (RGB, signed half floats / SF16).
+    ///
+    /// Only supported by the CPU based encoder and decoder.
+    BC6HSigned(BC6HSettings),
     #[cfg(feature = "bc7")]
     #[cfg_attr(docsrs, doc(cfg(feature = "bc7")))]
     /// BC7 compression with smooth alpha (RGBA)
@@ -150,7 +156,7 @@ impl CompressionVariant {
             #[cfg(feature = "bc15")]
             Self::BC2 | Self::BC3 | Self::BC5 => 16,
             #[cfg(feature = "bc6h")]
-            Self::BC6H(..) => 16,
+            Self::BC6H(..) | Self::BC6HSigned(..) => 16,
             #[cfg(feature = "bc7")]
             Self::BC7(..) => 16,
         }
@@ -171,6 +177,10 @@ impl CompressionVariant {
             Self::BC5 => "bc5",
             #[cfg(feature = "bc6h")]
             Self::BC6H(..) => "bc6h",
+            #[cfg(feature = "bc6h")]
+            Self::BC6HSigned(..) => {
+                panic!("BC6H signed (SF16) has no compute shader; use the CPU encoder")
+            }
             #[cfg(feature = "bc7")]
             Self::BC7(..) => "bc7",
         }
@@ -191,6 +201,10 @@ impl CompressionVariant {
             Self::BC5 => "compress_bc5",
             #[cfg(feature = "bc6h")]
             Self::BC6H(..) => "compress_bc6h",
+            #[cfg(feature = "bc6h")]
+            Self::BC6HSigned(..) => {
+                panic!("BC6H signed (SF16) has no compute shader; use the CPU encoder")
+            }
             #[cfg(feature = "bc7")]
             Self::BC7(..) => "compress_bc7",
         }
