@@ -50,8 +50,11 @@ use crate::CompressionVariant;
 /// * `stride` - Number of bytes per row in the source data (for padding).
 ///   Must be `width * 4` for tightly packed RGBA data.
 ///
+/// # Non-multiple-of-4 dimensions
+/// Dimensions that are not a multiple of 4 are supported: blocks that reach past
+/// the right or bottom edge are filled by replicating the edge pixels.
+///
 /// # Panics
-/// * If `width` or `height` is not a multiple of 4
 /// * If the destination `blocks_buffer` is too small to hold the compressed data
 ///
 /// # Example
@@ -88,9 +91,6 @@ pub fn compress_rgba8(
     height: u32,
     stride: u32,
 ) {
-    assert_eq!(height % 4, 0);
-    assert_eq!(width % 4, 0);
-
     let required_size = variation.blocks_byte_size(width, height);
 
     assert!(
@@ -100,52 +100,38 @@ pub fn compress_rgba8(
         required_size
     );
 
+    let width = width as usize;
+    let height = height as usize;
     let stride = stride as usize;
-    let block_width = (width as usize).div_ceil(4);
-    let block_height = (height as usize).div_ceil(4);
 
     match variation {
         #[cfg(feature = "bc15")]
         CompressionVariant::BC1 => {
-            compress_bc1(rgba_data, blocks_buffer, block_width, block_height, stride);
+            compress_bc1(rgba_data, blocks_buffer, width, height, stride);
         }
         #[cfg(feature = "bc15")]
         CompressionVariant::BC2 => {
-            compress_bc2(rgba_data, blocks_buffer, block_width, block_height, stride);
+            compress_bc2(rgba_data, blocks_buffer, width, height, stride);
         }
         #[cfg(feature = "bc15")]
         CompressionVariant::BC3 => {
-            compress_bc3(rgba_data, blocks_buffer, block_width, block_height, stride);
+            compress_bc3(rgba_data, blocks_buffer, width, height, stride);
         }
         #[cfg(feature = "bc15")]
         CompressionVariant::BC4 => {
-            compress_bc4(rgba_data, blocks_buffer, block_width, block_height, stride);
+            compress_bc4(rgba_data, blocks_buffer, width, height, stride);
         }
         #[cfg(feature = "bc15")]
         CompressionVariant::BC5 => {
-            compress_bc5(rgba_data, blocks_buffer, block_width, block_height, stride);
+            compress_bc5(rgba_data, blocks_buffer, width, height, stride);
         }
         #[cfg(feature = "bc6h")]
         CompressionVariant::BC6H(settings) => {
-            compress_bc6h_8bit(
-                rgba_data,
-                blocks_buffer,
-                block_width,
-                block_height,
-                stride,
-                &settings,
-            );
+            compress_bc6h_8bit(rgba_data, blocks_buffer, width, height, stride, &settings);
         }
         #[cfg(feature = "bc7")]
         CompressionVariant::BC7(settings) => {
-            compress_bc7(
-                rgba_data,
-                blocks_buffer,
-                block_width,
-                block_height,
-                stride,
-                &settings,
-            );
+            compress_bc7(rgba_data, blocks_buffer, width, height, stride, &settings);
         }
     }
 }
@@ -178,8 +164,11 @@ pub fn compress_rgba8(
 /// * `stride` - Number of half-float elements per row in the source data (for padding).
 ///   Must be `width * 4` for tightly packed RGBA data.
 ///
+/// # Non-multiple-of-4 dimensions
+/// Dimensions that are not a multiple of 4 are supported: blocks that reach past
+/// the right or bottom edge are filled by replicating the edge pixels.
+///
 /// # Panics
-/// * If `width` or `height` is not a multiple of 4
 /// * If the destination `blocks_buffer` is too small to hold the compressed data
 /// * If `variation` is not `CompressionVariant::BC6H`
 ///
@@ -216,9 +205,6 @@ pub fn compress_rgba16(
     height: u32,
     stride: u32,
 ) {
-    assert_eq!(height % 4, 0);
-    assert_eq!(width % 4, 0);
-
     let required_size = variation.blocks_byte_size(width, height);
 
     assert!(
@@ -228,20 +214,13 @@ pub fn compress_rgba16(
         required_size
     );
 
+    let width = width as usize;
+    let height = height as usize;
     let stride = stride as usize;
-    let block_width = (width as usize).div_ceil(4);
-    let block_height = (height as usize).div_ceil(4);
 
     match variation {
         CompressionVariant::BC6H(settings) => {
-            compress_bc6h_16bit(
-                rgba_data,
-                blocks_buffer,
-                block_width,
-                block_height,
-                stride,
-                &settings,
-            );
+            compress_bc6h_16bit(rgba_data, blocks_buffer, width, height, stride, &settings);
         }
         #[allow(unreachable_patterns)]
         _ => {
@@ -254,15 +233,18 @@ pub fn compress_rgba16(
 fn compress_bc1(
     rgba_data: &[u8],
     blocks_buffer: &mut [u8],
-    block_width: usize,
-    block_height: usize,
+    width: usize,
+    height: usize,
     stride: usize,
 ) {
+    let block_width = width.div_ceil(4);
+    let block_height = height.div_ceil(4);
+
     for yy in 0..block_height {
         for xx in 0..block_width {
             let mut block_compressor = BlockCompressorBC15::default();
 
-            block_compressor.load_block_interleaved_rgba(rgba_data, xx, yy, stride);
+            block_compressor.load_block_interleaved_rgba(rgba_data, xx, yy, stride, width, height);
             let color_result = block_compressor.compress_block_bc1_core();
             block_compressor.store_data(blocks_buffer, block_width, xx, yy, &color_result);
         }
@@ -273,21 +255,25 @@ fn compress_bc1(
 fn compress_bc2(
     rgba_data: &[u8],
     blocks_buffer: &mut [u8],
-    block_width: usize,
-    block_height: usize,
+    width: usize,
+    height: usize,
     stride: usize,
 ) {
+    let block_width = width.div_ceil(4);
+    let block_height = height.div_ceil(4);
+
     for yy in 0..block_height {
         for xx in 0..block_width {
             let mut block_compressor = BlockCompressorBC15::default();
             let mut compressed_data = [0; 4];
 
-            let alpha_result = block_compressor.load_block_alpha_4bit(rgba_data, xx, yy, stride);
+            let alpha_result =
+                block_compressor.load_block_alpha_4bit(rgba_data, xx, yy, stride, width, height);
 
             compressed_data[0] = alpha_result[0];
             compressed_data[1] = alpha_result[1];
 
-            block_compressor.load_block_interleaved_rgba(rgba_data, xx, yy, stride);
+            block_compressor.load_block_interleaved_rgba(rgba_data, xx, yy, stride, width, height);
 
             let color_result = block_compressor.compress_block_bc1_core();
             compressed_data[2] = color_result[0];
@@ -302,17 +288,20 @@ fn compress_bc2(
 fn compress_bc3(
     rgba_data: &[u8],
     blocks_buffer: &mut [u8],
-    block_width: usize,
-    block_height: usize,
+    width: usize,
+    height: usize,
     stride: usize,
 ) {
+    let block_width = width.div_ceil(4);
+    let block_height = height.div_ceil(4);
+
     for yy in 0..block_height {
         for xx in 0..block_width {
             let mut block_compressor = BlockCompressorBC15::default();
 
             let mut compressed_data = [0; 4];
 
-            block_compressor.load_block_interleaved_rgba(rgba_data, xx, yy, stride);
+            block_compressor.load_block_interleaved_rgba(rgba_data, xx, yy, stride, width, height);
 
             let alpha_result = block_compressor.compress_block_bc3_alpha();
             compressed_data[0] = alpha_result[0];
@@ -331,17 +320,20 @@ fn compress_bc3(
 fn compress_bc4(
     rgba_data: &[u8],
     blocks_buffer: &mut [u8],
-    block_width: usize,
-    block_height: usize,
+    width: usize,
+    height: usize,
     stride: usize,
 ) {
+    let block_width = width.div_ceil(4);
+    let block_height = height.div_ceil(4);
+
     for yy in 0..block_height {
         for xx in 0..block_width {
             let mut block_compressor = BlockCompressorBC15::default();
 
             let mut compressed_data = [0; 2];
 
-            block_compressor.load_block_r_8bit(rgba_data, xx, yy, stride);
+            block_compressor.load_block_r_8bit(rgba_data, xx, yy, stride, width, height);
 
             let color_result = block_compressor.compress_block_bc3_alpha();
             compressed_data[0] = color_result[0];
@@ -356,23 +348,26 @@ fn compress_bc4(
 fn compress_bc5(
     rgba_data: &[u8],
     blocks_buffer: &mut [u8],
-    block_width: usize,
-    block_height: usize,
+    width: usize,
+    height: usize,
     stride: usize,
 ) {
+    let block_width = width.div_ceil(4);
+    let block_height = height.div_ceil(4);
+
     for yy in 0..block_height {
         for xx in 0..block_width {
             let mut block_compressor = BlockCompressorBC15::default();
 
             let mut compressed_data = [0; 4];
 
-            block_compressor.load_block_r_8bit(rgba_data, xx, yy, stride);
+            block_compressor.load_block_r_8bit(rgba_data, xx, yy, stride, width, height);
 
             let red_result = block_compressor.compress_block_bc3_alpha();
             compressed_data[0] = red_result[0];
             compressed_data[1] = red_result[1];
 
-            block_compressor.load_block_g_8bit(rgba_data, xx, yy, stride);
+            block_compressor.load_block_g_8bit(rgba_data, xx, yy, stride, width, height);
 
             let green_result = block_compressor.compress_block_bc3_alpha();
             compressed_data[2] = green_result[0];
@@ -387,15 +382,18 @@ fn compress_bc5(
 fn compress_bc6h_8bit(
     rgba_data: &[u8],
     blocks_buffer: &mut [u8],
-    block_width: usize,
-    block_height: usize,
+    width: usize,
+    height: usize,
     stride: usize,
     settings: &BC6HSettings,
 ) {
+    let block_width = width.div_ceil(4);
+    let block_height = height.div_ceil(4);
+
     for yy in 0..block_height {
         for xx in 0..block_width {
             let mut block_compressor = BlockCompressorBC6H::new(settings);
-            block_compressor.load_block_interleaved_8bit(rgba_data, xx, yy, stride);
+            block_compressor.load_block_interleaved_8bit(rgba_data, xx, yy, stride, width, height);
             block_compressor.compress_bc6h_core();
             block_compressor.store_data(blocks_buffer, block_width, xx, yy);
         }
@@ -406,15 +404,18 @@ fn compress_bc6h_8bit(
 fn compress_bc6h_16bit(
     rgba_data: &[half::f16],
     blocks_buffer: &mut [u8],
-    block_width: usize,
-    block_height: usize,
+    width: usize,
+    height: usize,
     stride: usize,
     settings: &BC6HSettings,
 ) {
+    let block_width = width.div_ceil(4);
+    let block_height = height.div_ceil(4);
+
     for yy in 0..block_height {
         for xx in 0..block_width {
             let mut block_compressor = BlockCompressorBC6H::new(settings);
-            block_compressor.load_block_interleaved_16bit(rgba_data, xx, yy, stride);
+            block_compressor.load_block_interleaved_16bit(rgba_data, xx, yy, stride, width, height);
             block_compressor.compress_bc6h_core();
             block_compressor.store_data(blocks_buffer, block_width, xx, yy);
         }
@@ -425,16 +426,19 @@ fn compress_bc6h_16bit(
 fn compress_bc7(
     rgba_data: &[u8],
     blocks_buffer: &mut [u8],
-    block_width: usize,
-    block_height: usize,
+    width: usize,
+    height: usize,
     stride: usize,
     settings: &BC7Settings,
 ) {
+    let block_width = width.div_ceil(4);
+    let block_height = height.div_ceil(4);
+
     for yy in 0..block_height {
         for xx in 0..block_width {
             let mut block_compressor = BlockCompressorBC7::new(settings);
 
-            block_compressor.load_block_interleaved_rgba(rgba_data, xx, yy, stride);
+            block_compressor.load_block_interleaved_rgba(rgba_data, xx, yy, stride, width, height);
             block_compressor.compute_opaque_err();
             block_compressor.compress_block_bc7_core();
             block_compressor.store_data(blocks_buffer, block_width, xx, yy);

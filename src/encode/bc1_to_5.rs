@@ -15,11 +15,13 @@ impl BlockCompressorBC15 {
         xx: usize,
         yy: usize,
         stride: usize,
+        width: usize,
+        height: usize,
     ) {
         for y in 0..4 {
             for x in 0..4 {
-                let pixel_x = xx * 4 + x;
-                let pixel_y = yy * 4 + y;
+                let pixel_x = usize::min(xx * 4 + x, width - 1);
+                let pixel_y = usize::min(yy * 4 + y, height - 1);
 
                 let offset = pixel_y * stride + pixel_x * 4;
 
@@ -42,11 +44,13 @@ impl BlockCompressorBC15 {
         xx: usize,
         yy: usize,
         stride: usize,
+        width: usize,
+        height: usize,
     ) {
         for y in 0..4 {
             for x in 0..4 {
-                let pixel_x = xx * 4 + x;
-                let pixel_y = yy * 4 + y;
+                let pixel_x = usize::min(xx * 4 + x, width - 1);
+                let pixel_y = usize::min(yy * 4 + y, height - 1);
 
                 let offset = pixel_y * stride + pixel_x * 4;
                 let red = rgba_data[offset] as f32;
@@ -62,11 +66,13 @@ impl BlockCompressorBC15 {
         xx: usize,
         yy: usize,
         stride: usize,
+        width: usize,
+        height: usize,
     ) {
         for y in 0..4 {
             for x in 0..4 {
-                let pixel_x = xx * 4 + x;
-                let pixel_y = yy * 4 + y;
+                let pixel_x = usize::min(xx * 4 + x, width - 1);
+                let pixel_y = usize::min(yy * 4 + y, height - 1);
 
                 let offset = pixel_y * stride + pixel_x * 4;
                 let green = rgba_data[offset + 1] as f32;
@@ -82,13 +88,15 @@ impl BlockCompressorBC15 {
         xx: usize,
         yy: usize,
         stride: usize,
+        width: usize,
+        height: usize,
     ) -> [u32; 2] {
         let mut alpha_bits = [0; 2];
 
         for y in 0..4 {
             for x in 0..4 {
-                let pixel_x = xx * 4 + x;
-                let pixel_y = yy * 4 + y;
+                let pixel_x = usize::min(xx * 4 + x, width - 1);
+                let pixel_y = usize::min(yy * 4 + y, height - 1);
 
                 let offset = pixel_y * stride + pixel_x * 4;
                 let alpha = rgba_data[offset + 3] as f32 / 255.0;

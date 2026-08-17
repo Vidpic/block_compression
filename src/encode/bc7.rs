@@ -41,11 +41,13 @@ impl<'a> BlockCompressorBC7<'a> {
         xx: usize,
         yy: usize,
         stride: usize,
+        width: usize,
+        height: usize,
     ) {
         for y in 0..4 {
             for x in 0..4 {
-                let pixel_x = xx * 4 + x;
-                let pixel_y = yy * 4 + y;
+                let pixel_x = usize::min(xx * 4 + x, width - 1);
+                let pixel_y = usize::min(yy * 4 + y, height - 1);
 
                 let offset = pixel_y * stride + pixel_x * 4;
 
