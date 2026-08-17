@@ -14,6 +14,7 @@ pub(crate) struct BlockCompressorBC6H<'a> {
     epb: u32,
     qbounds: [i32; 8],
     settings: &'a BC6HSettings,
+    is_signed: bool,
 }
 
 #[inline(always)]
@@ -27,7 +28,7 @@ pub fn srgb_to_linear(srgb: u8) -> f32 {
 }
 
 impl<'a> BlockCompressorBC6H<'a> {
-    pub(crate) fn new(settings: &'a BC6HSettings) -> Self {
+    pub(crate) fn new(settings: &'a BC6HSettings, is_signed: bool) -> Self {
         Self {
             block: [0.0; 64],
             data: [0; 5],
@@ -39,6 +40,24 @@ impl<'a> BlockCompressorBC6H<'a> {
             epb: 0,
             qbounds: [0; 8],
             settings,
+            is_signed,
+        }
+    }
+
+    /// Maps a half float to the integer the encoder works on: the raw bit
+    /// pattern for UF16, the sign-magnitude value (matching the decoder's
+    /// half to int mapping) for SF16.
+    fn half_to_int(&self, value: half::f16) -> f32 {
+        let bits = value.to_bits();
+        if self.is_signed {
+            let magnitude = (bits & 0x7FFF) as i32;
+            if bits & 0x8000 != 0 {
+                -magnitude as f32
+            } else {
+                magnitude as f32
+            }
+        } else {
+            bits as f32
         }
     }
 
@@ -88,9 +107,9 @@ impl<'a> BlockCompressorBC6H<'a> {
 
                 let offset = pixel_y * stride + pixel_x * 4;
 
-                let red = rgba_data[offset].to_bits() as f32;
-                let green = rgba_data[offset + 1].to_bits() as f32;
-                let blue = rgba_data[offset + 2].to_bits() as f32;
+                let red = self.half_to_int(rgba_data[offset]);
+                let green = self.half_to_int(rgba_data[offset + 1]);
+                let blue = self.half_to_int(rgba_data[offset + 2]);
 
                 self.block[y * 4 + x] = red;
                 self.block[16 + y * 4 + x] = green;
@@ -153,12 +172,31 @@ impl<'a> BlockCompressorBC6H<'a> {
         MODE_BITS_TABLE[mode]
     }
 
-    fn ep_quant_bc6h_8(&mut self, ep: &[f32; 8], bits: u32, pairs: u32) {
+    /// Quantizes a single endpoint value to `bits` of precision: to
+    /// `[0, levels - 1]` over the `[0, 0xFFFF]` domain for UF16, to a
+    /// symmetric `[-(levels / 2 - 1), levels / 2 - 1]` over the
+    /// `[-0x7FFF, 0x7FFF]` domain for SF16.
+    fn ep_quant_value(value: f32, bits: u32, is_signed: bool) -> i32 {
         let levels = 1 << bits;
 
+        if is_signed {
+            let half_levels = levels >> 1;
+            let scaled = value / 0x7FFF as f32 * (half_levels - 1) as f32;
+            let v = if scaled < 0.0 {
+                -((-scaled + 0.5) as i32)
+            } else {
+                (scaled + 0.5) as i32
+            };
+            i32::clamp(v, -(half_levels - 1), half_levels - 1)
+        } else {
+            let v = (value / (256.0 * 256.0 - 1.0) * (levels - 1) as f32 + 0.5) as i32;
+            i32::clamp(v, 0, levels - 1)
+        }
+    }
+
+    fn ep_quant_bc6h_8(&mut self, ep: &[f32; 8], bits: u32, pairs: u32) {
         for i in 0..8 * pairs as usize {
-            let v = (ep[i] / (256.0 * 256.0 - 1.0) * (levels - 1) as f32 + 0.5) as i32;
-            self.qbounds[i] = i32::clamp(v, 0, levels - 1);
+            self.qbounds[i] = Self::ep_quant_value(ep[i], bits, self.is_signed);
         }
     }
 
@@ -200,24 +238,61 @@ impl<'a> BlockCompressorBC6H<'a> {
         (v * 2 + 1) << (15 - bits)
     }
 
-    fn ep_quant_bc6h(qep: &mut [i32; 24], ep: &[f32; 24], bits: u32, pairs: usize) {
-        let levels = 1 << bits;
+    /// The signed counterpart of [`Self::unpack_to_uf16`], mirroring the
+    /// decoder's `unquantize` for SF16.
+    fn unpack_to_sf16(v: i32, bits: u32) -> i32 {
+        if bits >= 16 {
+            return v;
+        }
 
-        for i in 0..8 * pairs {
-            let v = (ep[i] / (256.0 * 256.0 - 1.0) * (levels - 1) as f32 + 0.5) as i32;
-            qep[i] = i32::clamp(v, 0, levels - 1);
+        let (sign, magnitude) = if v < 0 { (true, -v) } else { (false, v) };
+
+        let unq = if magnitude == 0 {
+            0
+        } else if magnitude >= (1 << (bits - 1)) - 1 {
+            0x7FFF
+        } else {
+            (magnitude * 2 + 1) << (15 - bits)
+        };
+
+        if sign {
+            -unq
+        } else {
+            unq
         }
     }
 
-    fn ep_dequant_bc6h(ep: &mut [f32; 24], qep: &[i32; 24], bits: u32, pairs: usize) {
+    fn ep_quant_bc6h(
+        qep: &mut [i32; 24],
+        ep: &[f32; 24],
+        bits: u32,
+        pairs: usize,
+        is_signed: bool,
+    ) {
         for i in 0..8 * pairs {
-            ep[i] = Self::unpack_to_uf16(qep[i] as u32, bits) as f32;
+            qep[i] = Self::ep_quant_value(ep[i], bits, is_signed);
+        }
+    }
+
+    fn ep_dequant_bc6h(
+        ep: &mut [f32; 24],
+        qep: &[i32; 24],
+        bits: u32,
+        pairs: usize,
+        is_signed: bool,
+    ) {
+        for i in 0..8 * pairs {
+            ep[i] = if is_signed {
+                Self::unpack_to_sf16(qep[i], bits) as f32
+            } else {
+                Self::unpack_to_uf16(qep[i] as u32, bits) as f32
+            };
         }
     }
 
     fn ep_quant_dequant_bc6h(&self, qep: &mut [i32; 24], ep: &mut [f32; 24], pairs: usize) {
         let bits = self.epb;
-        Self::ep_quant_bc6h(qep, ep, bits, pairs);
+        Self::ep_quant_bc6h(qep, ep, bits, pairs, self.is_signed);
 
         for i in 0..2 * pairs {
             for p in 0..3 {
@@ -225,7 +300,7 @@ impl<'a> BlockCompressorBC6H<'a> {
             }
         }
 
-        Self::ep_dequant_bc6h(ep, qep, bits, pairs);
+        Self::ep_dequant_bc6h(ep, qep, bits, pairs, self.is_signed);
     }
 
     fn bc6h_code_2p(&mut self, qep: &mut [i32; 24], qblock: [u32; 2], part_id: i32, mode: usize) {
@@ -480,8 +555,9 @@ impl<'a> BlockCompressorBC6H<'a> {
             packed[0] += Self::bit_at(pred_qep[8 + 2], 4) << 3;
             packed[0] += Self::bit_at(pred_qep[12 + 2], 4) << 4;
 
-            packed[1] =
-                ((pred_qep[2] as u32) << 20) + ((pred_qep[1] as u32) << 10) + pred_qep[0] as u32;
+            packed[1] = (((pred_qep[2] & 1023) as u32) << 20)
+                + (((pred_qep[1] & 1023) as u32) << 10)
+                + (pred_qep[0] & 1023) as u32;
             packed[2] = (pqep[6] << 20) + (pqep[5] << 10) + pqep[4];
             packed[3] = (pqep[9] << 6) + pqep[8];
         } else if mode == 1 {
@@ -495,17 +571,17 @@ impl<'a> BlockCompressorBC6H<'a> {
 
             let mut pqep = [0; 8];
 
-            pqep[0] = pred_qep[0] as u32;
+            pqep[0] = (pred_qep[0] & 127) as u32;
             pqep[0] += Self::bit_at(pred_qep[12 + 2], 0) << 7;
             pqep[0] += Self::bit_at(pred_qep[12 + 2], 1) << 8;
             pqep[0] += Self::bit_at(pred_qep[8 + 2], 4) << 9;
 
-            pqep[1] = pred_qep[1] as u32;
+            pqep[1] = (pred_qep[1] & 127) as u32;
             pqep[1] += Self::bit_at(pred_qep[8 + 2], 5) << 7;
             pqep[1] += Self::bit_at(pred_qep[12 + 2], 2) << 8;
             pqep[1] += Self::bit_at(pred_qep[8 + 1], 4) << 9;
 
-            pqep[2] = pred_qep[2] as u32;
+            pqep[2] = (pred_qep[2] & 127) as u32;
             pqep[2] += Self::bit_at(pred_qep[12 + 2], 3) << 7;
             pqep[2] += Self::bit_at(pred_qep[12 + 2], 5) << 8;
             pqep[2] += Self::bit_at(pred_qep[12 + 2], 4) << 9;
@@ -598,9 +674,9 @@ impl<'a> BlockCompressorBC6H<'a> {
 
             let mut pqep = [0; 10];
 
-            pqep[0] = dqep[0] as u32;
-            pqep[1] = dqep[1] as u32;
-            pqep[2] = dqep[2] as u32;
+            pqep[0] = (dqep[0] & 511) as u32;
+            pqep[1] = (dqep[1] & 511) as u32;
+            pqep[2] = (dqep[2] & 511) as u32;
             pqep[4] = dqep[4] as u32 + (dqep[8 + 1] & 15) as u32 * 64;
             pqep[5] = dqep[5] as u32 + (dqep[12 + 1] & 15) as u32 * 64;
             pqep[6] = dqep[6] as u32 + (dqep[8 + 2] & 15) as u32 * 64;
@@ -635,13 +711,13 @@ impl<'a> BlockCompressorBC6H<'a> {
 
             let mut pqep = [0; 10];
 
-            pqep[0] = dqep[0] as u32;
+            pqep[0] = (dqep[0] & 255) as u32;
             pqep[0] += Self::bit_at(dqep[8 + 2], 4) << 9;
 
-            pqep[1] = dqep[1] as u32;
+            pqep[1] = (dqep[1] & 255) as u32;
             pqep[1] += Self::bit_at(dqep[8 + 1], 4) << 9;
 
-            pqep[2] = dqep[2] as u32;
+            pqep[2] = (dqep[2] & 255) as u32;
             pqep[2] += Self::bit_at(dqep[12 + 2], 4) << 9;
 
             pqep[4] = dqep[4] as u32 + (dqep[8 + 1] & 15) as u32 * 64;
@@ -687,40 +763,44 @@ impl<'a> BlockCompressorBC6H<'a> {
         } else if mode == 9 {
             let mut pqep = [0; 10];
 
-            pqep[0] = qep[0] as u32;
+            pqep[0] = (qep[0] & 63) as u32;
             pqep[0] += Self::bit_at(qep[12 + 1], 4) << 6;
             pqep[0] += Self::bit_at(qep[12 + 2], 0) << 7;
             pqep[0] += Self::bit_at(qep[12 + 2], 1) << 8;
             pqep[0] += Self::bit_at(qep[8 + 2], 4) << 9;
 
-            pqep[1] = qep[1] as u32;
+            pqep[1] = (qep[1] & 63) as u32;
             pqep[1] += Self::bit_at(qep[8 + 1], 5) << 6;
             pqep[1] += Self::bit_at(qep[8 + 2], 5) << 7;
             pqep[1] += Self::bit_at(qep[12 + 2], 2) << 8;
             pqep[1] += Self::bit_at(qep[8 + 1], 4) << 9;
 
-            pqep[2] = qep[2] as u32;
+            pqep[2] = (qep[2] & 63) as u32;
             pqep[2] += Self::bit_at(qep[12 + 1], 5) << 6;
             pqep[2] += Self::bit_at(qep[12 + 2], 3) << 7;
             pqep[2] += Self::bit_at(qep[12 + 2], 5) << 8;
             pqep[2] += Self::bit_at(qep[12 + 2], 4) << 9;
 
-            pqep[4] = qep[4] as u32 + (qep[8 + 1] & 15) as u32 * 64;
-            pqep[5] = qep[5] as u32 + (qep[12 + 1] & 15) as u32 * 64;
-            pqep[6] = qep[6] as u32 + (qep[8 + 2] & 15) as u32 * 64;
+            pqep[4] = (qep[4] & 63) as u32 + (qep[8 + 1] & 15) as u32 * 64;
+            pqep[5] = (qep[5] & 63) as u32 + (qep[12 + 1] & 15) as u32 * 64;
+            pqep[6] = (qep[6] & 63) as u32 + (qep[8 + 2] & 15) as u32 * 64;
 
             packed[0] = Self::get_mode_prefix(9);
             packed[1] = (pqep[2] << 20) + (pqep[1] << 10) + pqep[0];
             packed[2] = (pqep[6] << 20) + (pqep[5] << 10) + pqep[4];
-            packed[3] = (qep[12] << 6) as u32 + qep[8] as u32;
+            packed[3] = (((qep[12] & 63) << 6) + (qep[8] & 63)) as u32;
         } else if mode == 10 {
             packed[0] = Self::get_mode_prefix(10);
-            packed[1] = (qep[2] << 20) as u32 + (qep[1] << 10) as u32 + qep[0] as u32;
-            packed[2] = (qep[6] << 20) as u32 + (qep[5] << 10) as u32 + qep[4] as u32;
+            packed[1] = (((qep[2] & 1023) as u32) << 20)
+                + (((qep[1] & 1023) as u32) << 10)
+                + (qep[0] & 1023) as u32;
+            packed[2] = (((qep[6] & 1023) as u32) << 20)
+                + (((qep[5] & 1023) as u32) << 10)
+                + (qep[4] & 1023) as u32;
         } else if mode == 11 {
             let mut dqep = [0; 8];
             for p in 0..3 {
-                dqep[p] = qep[p];
+                dqep[p] = qep[p] & 2047;
                 dqep[4 + p] = (qep[4 + p] - qep[p]) & 511;
             }
 
@@ -740,7 +820,7 @@ impl<'a> BlockCompressorBC6H<'a> {
         } else if mode == 12 {
             let mut dqep = [0; 8];
             for p in 0..3 {
-                dqep[p] = qep[p];
+                dqep[p] = qep[p] & 4095;
                 dqep[4 + p] = (qep[4 + p] - qep[p]) & 255;
             }
 
@@ -760,7 +840,7 @@ impl<'a> BlockCompressorBC6H<'a> {
         } else if mode == 13 {
             let mut dqep = [0; 8];
             for p in 0..3 {
-                dqep[p] = qep[p];
+                dqep[p] = qep[p] & 65535;
                 dqep[4 + p] = (qep[4 + p] - qep[p]) & 15;
             }
 
@@ -781,15 +861,25 @@ impl<'a> BlockCompressorBC6H<'a> {
     }
 
     fn bc6h_setup(&mut self) {
+        // The decoder's finish_unquantize scales the interpolated value by
+        // 31 / 64 for UF16 and by 31 / 32 for SF16, so the encoder works on
+        // the inversely scaled domain: [0, 0xFFFF] and [-0x7FFF, 0x7FFF].
+        let scale = if self.is_signed { 32.0 } else { 64.0 };
+        let lower_bound = if self.is_signed {
+            -(0xFFFF as f32)
+        } else {
+            0.0
+        };
+
         for p in 0..3 {
             self.rgb_bounds[p] = 0xFFFF as f32;
-            self.rgb_bounds[3 + p] = 0.0;
+            self.rgb_bounds[3 + p] = lower_bound;
         }
 
         // Find min/max bounds
         for p in 0..3 {
             for k in 0..16 {
-                let value = (self.block[p * 16 + k] / 31.0) * 64.0;
+                let value = (self.block[p * 16 + k] / 31.0) * scale;
                 self.block[p * 16 + k] = value;
                 self.rgb_bounds[p] = f32::min(self.rgb_bounds[p], value);
                 self.rgb_bounds[3 + p] = f32::max(self.rgb_bounds[3 + p], value);

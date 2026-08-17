@@ -54,6 +54,8 @@ struct BC4Decoder;
 struct BC5Decoder;
 #[cfg(feature = "bc6h")]
 struct BC6HDecoder;
+#[cfg(feature = "bc6h")]
+struct BC6HSignedDecoder;
 #[cfg(feature = "bc7")]
 struct BC7Decoder;
 
@@ -185,6 +187,33 @@ impl BlockRgba8Decoder for BC6HDecoder {
     }
 }
 
+#[cfg(feature = "bc6h")]
+impl BlockRgba8Decoder for BC6HSignedDecoder {
+    #[inline(always)]
+    fn decode_block_rgba8(compressed: &[u8], decompressed: &mut [u8], pitch: usize) {
+        const PITCH: usize = 12;
+        let mut buffer = [0.0_f32; 48];
+        decode_block_bc6h_float(compressed, &mut buffer, PITCH, true);
+
+        // Convert RGB16F to RGBA8
+        for y in 0..4 {
+            for x in 0..4 {
+                let out_pos = y * pitch + x * 4;
+                let in_pos = y * PITCH + x * 3;
+
+                decompressed[out_pos] = linear_to_srgb(buffer[in_pos]) as _;
+                decompressed[out_pos + 1] = linear_to_srgb(buffer[in_pos + 1]) as _;
+                decompressed[out_pos + 2] = linear_to_srgb(buffer[in_pos + 2]) as _;
+                decompressed[out_pos + 3] = 0;
+            }
+        }
+    }
+
+    fn block_byte_size() -> u32 {
+        CompressionVariant::BC6HSigned(BC6HSettings::basic()).block_byte_size()
+    }
+}
+
 #[cfg(feature = "bc7")]
 impl BlockRgba8Decoder for BC7Decoder {
     #[inline(always)]
@@ -244,6 +273,18 @@ impl BlockRgba16fDecoder for BC6HDecoder {
 }
 
 #[cfg(feature = "bc6h")]
+impl BlockRgba16fDecoder for BC6HSignedDecoder {
+    #[inline(always)]
+    fn decode_block_rgba16f(compressed: &[u8], decompressed: &mut [half::f16], pitch: usize) {
+        decode_block_bc6h(compressed, decompressed, pitch, true);
+    }
+
+    fn block_byte_size() -> u32 {
+        CompressionVariant::BC6HSigned(BC6HSettings::basic()).block_byte_size()
+    }
+}
+
+#[cfg(feature = "bc6h")]
 fn decompress_rgba16f<D: BlockRgba16fDecoder>(
     width: u32,
     height: u32,
@@ -286,6 +327,18 @@ impl BlockRgba32fDecoder for BC6HDecoder {
 
     fn block_byte_size() -> u32 {
         CompressionVariant::BC6H(BC6HSettings::basic()).block_byte_size()
+    }
+}
+
+#[cfg(feature = "bc6h")]
+impl BlockRgba32fDecoder for BC6HSignedDecoder {
+    #[inline(always)]
+    fn decode_block_rgba32f(compressed: &[u8], decompressed: &mut [f32], pitch: usize) {
+        decode_block_bc6h_float(compressed, decompressed, pitch, true);
+    }
+
+    fn block_byte_size() -> u32 {
+        CompressionVariant::BC6HSigned(BC6HSettings::basic()).block_byte_size()
     }
 }
 
@@ -379,6 +432,10 @@ pub fn decompress_blocks_as_rgba8(
         CompressionVariant::BC6H(..) => {
             decompress_rgba8::<BC6HDecoder>(width, height, blocks_data, rgba_data)
         }
+        #[cfg(feature = "bc6h")]
+        CompressionVariant::BC6HSigned(..) => {
+            decompress_rgba8::<BC6HSignedDecoder>(width, height, blocks_data, rgba_data)
+        }
         #[cfg(feature = "bc7")]
         CompressionVariant::BC7(..) => {
             decompress_rgba8::<BC7Decoder>(width, height, blocks_data, rgba_data)
@@ -420,6 +477,9 @@ pub fn decompress_blocks_as_rgba16f(
         CompressionVariant::BC6H(..) => {
             decompress_rgba16f::<BC6HDecoder>(width, height, blocks_data, rgba_data)
         }
+        CompressionVariant::BC6HSigned(..) => {
+            decompress_rgba16f::<BC6HSignedDecoder>(width, height, blocks_data, rgba_data)
+        }
         #[allow(unreachable_patterns)]
         _ => {
             panic!("unsupported compression variant");
@@ -459,6 +519,9 @@ pub fn decompress_blocks_as_rgba32f(
     match variant {
         CompressionVariant::BC6H(..) => {
             decompress_rgba32f::<BC6HDecoder>(width, height, blocks_data, rgba_data)
+        }
+        CompressionVariant::BC6HSigned(..) => {
+            decompress_rgba32f::<BC6HSignedDecoder>(width, height, blocks_data, rgba_data)
         }
         #[allow(unreachable_patterns)]
         _ => {

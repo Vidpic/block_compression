@@ -127,7 +127,27 @@ pub fn compress_rgba8(
         }
         #[cfg(feature = "bc6h")]
         CompressionVariant::BC6H(settings) => {
-            compress_bc6h_8bit(rgba_data, blocks_buffer, width, height, stride, &settings);
+            compress_bc6h_8bit(
+                rgba_data,
+                blocks_buffer,
+                width,
+                height,
+                stride,
+                &settings,
+                false,
+            );
+        }
+        #[cfg(feature = "bc6h")]
+        CompressionVariant::BC6HSigned(settings) => {
+            compress_bc6h_8bit(
+                rgba_data,
+                blocks_buffer,
+                width,
+                height,
+                stride,
+                &settings,
+                true,
+            );
         }
         #[cfg(feature = "bc7")]
         CompressionVariant::BC7(settings) => {
@@ -156,7 +176,7 @@ pub fn compress_rgba8(
 /// ```
 ///
 /// # Arguments
-/// * `variation` - The block compression format to use (must be BC6H)
+/// * `variation` - The block compression format to use (must be BC6H or BC6HSigned)
 /// * `rgb_data` - Source RGBA16 pixel data in half-float format
 /// * `blocks_buffer` - Destination buffer for the compressed blocks
 /// * `width` - Width of the image in pixels
@@ -170,7 +190,7 @@ pub fn compress_rgba8(
 ///
 /// # Panics
 /// * If the destination `blocks_buffer` is too small to hold the compressed data
-/// * If `variation` is not `CompressionVariant::BC6H`
+/// * If `variation` is not `CompressionVariant::BC6H` or `CompressionVariant::BC6HSigned`
 ///
 /// # Example
 /// ```
@@ -220,11 +240,30 @@ pub fn compress_rgba16(
 
     match variation {
         CompressionVariant::BC6H(settings) => {
-            compress_bc6h_16bit(rgba_data, blocks_buffer, width, height, stride, &settings);
+            compress_bc6h_16bit(
+                rgba_data,
+                blocks_buffer,
+                width,
+                height,
+                stride,
+                &settings,
+                false,
+            );
+        }
+        CompressionVariant::BC6HSigned(settings) => {
+            compress_bc6h_16bit(
+                rgba_data,
+                blocks_buffer,
+                width,
+                height,
+                stride,
+                &settings,
+                true,
+            );
         }
         #[allow(unreachable_patterns)]
         _ => {
-            panic!("only BC6H is supported for calling compress_rgba16");
+            panic!("only BC6H and BC6HSigned are supported for calling compress_rgba16");
         }
     }
 }
@@ -386,13 +425,14 @@ fn compress_bc6h_8bit(
     height: usize,
     stride: usize,
     settings: &BC6HSettings,
+    is_signed: bool,
 ) {
     let block_width = width.div_ceil(4);
     let block_height = height.div_ceil(4);
 
     for yy in 0..block_height {
         for xx in 0..block_width {
-            let mut block_compressor = BlockCompressorBC6H::new(settings);
+            let mut block_compressor = BlockCompressorBC6H::new(settings, is_signed);
             block_compressor.load_block_interleaved_8bit(rgba_data, xx, yy, stride, width, height);
             block_compressor.compress_bc6h_core();
             block_compressor.store_data(blocks_buffer, block_width, xx, yy);
@@ -408,13 +448,14 @@ fn compress_bc6h_16bit(
     height: usize,
     stride: usize,
     settings: &BC6HSettings,
+    is_signed: bool,
 ) {
     let block_width = width.div_ceil(4);
     let block_height = height.div_ceil(4);
 
     for yy in 0..block_height {
         for xx in 0..block_width {
-            let mut block_compressor = BlockCompressorBC6H::new(settings);
+            let mut block_compressor = BlockCompressorBC6H::new(settings, is_signed);
             block_compressor.load_block_interleaved_16bit(rgba_data, xx, yy, stride, width, height);
             block_compressor.compress_bc6h_core();
             block_compressor.store_data(blocks_buffer, block_width, xx, yy);

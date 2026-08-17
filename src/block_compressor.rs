@@ -672,6 +672,10 @@ impl GpuBlockCompressor {
                     },
                 ],
             }),
+            #[cfg(feature = "bc6h")]
+            CompressionVariant::BC6HSigned(..) => {
+                panic!("BC6H signed (SF16) has no compute shader; use the CPU encoder")
+            }
             #[cfg(feature = "bc7")]
             CompressionVariant::BC7(..) => self.device.create_bind_group(&BindGroupDescriptor {
                 label: Some("bind group"),
