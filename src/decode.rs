@@ -264,7 +264,22 @@ fn decompress_rgba8<D: BlockRgba8Decoder>(
 impl BlockRgba16fDecoder for BC6HDecoder {
     #[inline(always)]
     fn decode_block_rgba16f(compressed: &[u8], decompressed: &mut [half::f16], pitch: usize) {
-        decode_block_bc6h(compressed, decompressed, pitch, false);
+        const PITCH: usize = 12;
+        let mut buffer = [half::f16::ZERO; 48];
+        decode_block_bc6h(compressed, &mut buffer, PITCH, false);
+
+        // Convert RGB to RGBA
+        for y in 0..4 {
+            for x in 0..4 {
+                let out_pos = y * pitch + x * 4;
+                let in_pos = y * PITCH + x * 3;
+
+                decompressed[out_pos] = buffer[in_pos];
+                decompressed[out_pos + 1] = buffer[in_pos + 1];
+                decompressed[out_pos + 2] = buffer[in_pos + 2];
+                decompressed[out_pos + 3] = half::f16::ONE;
+            }
+        }
     }
 
     fn block_byte_size() -> u32 {
@@ -276,7 +291,22 @@ impl BlockRgba16fDecoder for BC6HDecoder {
 impl BlockRgba16fDecoder for BC6HSignedDecoder {
     #[inline(always)]
     fn decode_block_rgba16f(compressed: &[u8], decompressed: &mut [half::f16], pitch: usize) {
-        decode_block_bc6h(compressed, decompressed, pitch, true);
+        const PITCH: usize = 12;
+        let mut buffer = [half::f16::ZERO; 48];
+        decode_block_bc6h(compressed, &mut buffer, PITCH, true);
+
+        // Convert RGB to RGBA
+        for y in 0..4 {
+            for x in 0..4 {
+                let out_pos = y * pitch + x * 4;
+                let in_pos = y * PITCH + x * 3;
+
+                decompressed[out_pos] = buffer[in_pos];
+                decompressed[out_pos + 1] = buffer[in_pos + 1];
+                decompressed[out_pos + 2] = buffer[in_pos + 2];
+                decompressed[out_pos + 3] = half::f16::ONE;
+            }
+        }
     }
 
     fn block_byte_size() -> u32 {
@@ -322,7 +352,22 @@ fn decompress_rgba16f<D: BlockRgba16fDecoder>(
 impl BlockRgba32fDecoder for BC6HDecoder {
     #[inline(always)]
     fn decode_block_rgba32f(compressed: &[u8], decompressed: &mut [f32], pitch: usize) {
-        decode_block_bc6h_float(compressed, decompressed, pitch, false);
+        const PITCH: usize = 12;
+        let mut buffer = [0.0_f32; 48];
+        decode_block_bc6h_float(compressed, &mut buffer, PITCH, false);
+
+        // Convert RGB to RGBA
+        for y in 0..4 {
+            for x in 0..4 {
+                let out_pos = y * pitch + x * 4;
+                let in_pos = y * PITCH + x * 3;
+
+                decompressed[out_pos] = buffer[in_pos];
+                decompressed[out_pos + 1] = buffer[in_pos + 1];
+                decompressed[out_pos + 2] = buffer[in_pos + 2];
+                decompressed[out_pos + 3] = 1.0;
+            }
+        }
     }
 
     fn block_byte_size() -> u32 {
@@ -334,7 +379,22 @@ impl BlockRgba32fDecoder for BC6HDecoder {
 impl BlockRgba32fDecoder for BC6HSignedDecoder {
     #[inline(always)]
     fn decode_block_rgba32f(compressed: &[u8], decompressed: &mut [f32], pitch: usize) {
-        decode_block_bc6h_float(compressed, decompressed, pitch, true);
+        const PITCH: usize = 12;
+        let mut buffer = [0.0_f32; 48];
+        decode_block_bc6h_float(compressed, &mut buffer, PITCH, true);
+
+        // Convert RGB to RGBA
+        for y in 0..4 {
+            for x in 0..4 {
+                let out_pos = y * pitch + x * 4;
+                let in_pos = y * PITCH + x * 3;
+
+                decompressed[out_pos] = buffer[in_pos];
+                decompressed[out_pos + 1] = buffer[in_pos + 1];
+                decompressed[out_pos + 2] = buffer[in_pos + 2];
+                decompressed[out_pos + 3] = 1.0;
+            }
+        }
     }
 
     fn block_byte_size() -> u32 {
