@@ -4,12 +4,12 @@ edition = "2021"
 rust-version = "1.80"
 
 [package]
-name = "block_compression"
-description = "Texture block compression using WGPU compute shader"
+name = "level5-block-compression"
+description = "Fork of block_compression with a signed BC6H encoder and support for any image size on the CPU"
 version = "0.11.0"
 license = "MIT"
-documentation = "https://docs.rs/block_compression"
-repository = "https://github.com/hasenbanck/block_compression"
+documentation = "https://docs.rs/level5-block-compression"
+repository = "https://github.com/Vidpic/block_compression"
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,8 +17,9 @@ keywords = ["texture", "image", "compress", "wgpu"]
 categories = ["rendering", "rendering::engine"]
 exclude = ["tests/images/"]
 
-[badges]
-maintenance = { status = "actively-developed" }
+# The name in code is the original one.
+[lib]
+name = "block_compression"
 
 [features]
 default = ["bc15", "bc6h", "bc7", "wgpu", "wgpu-defaults"]
